@@ -1,2 +1,72 @@
-# alertas-pools
-Alertas sobre pools de liquidez
+# Bot de alertas · Pools HYPE/UBTC
+
+Vigila tus pools de HyperEVM y te avisa por Telegram. **Solo lee la blockchain**: no tiene claves privadas ni puede mover fondos.
+
+## Qué hace
+
+| Cada 10 minutos | Cada día a las 08:00 (09:00 en verano) |
+|---|---|
+| Avisa si el ratio HYPE/UBTC cruza 0,00139 · 0,00143 · 0,00123 · 0,00115 · 0,00107, con la acción a tomar | Resumen: ratio, precios, estado de cada posición, valor y comisiones pendientes |
+| Avisa si una posición entra o sale de rango | |
+| Avisa cuando el Táctico lleva más de 3 días fuera de rango o el Núcleo más de 7 | |
+| Avisa si UBTC se separa de BTC más de un 1 % | |
+
+## Instalación (unos 15 minutos)
+
+### 1. Crea el bot de Telegram
+
+1. En Telegram, habla con **@BotFather** → `/newbot` → guarda el **token**.
+2. Escribe cualquier mensaje a tu bot nuevo.
+3. Habla con **@userinfobot** → guarda tu **chat ID** (un número).
+
+### 2. Crea el repositorio en GitHub
+
+1. En github.com: **New repository** → nombre `alertas-pools` → **Public** → Create.
+   - Público = minutos de GitHub Actions gratis e ilimitados. Tus wallets y el token van en *Secrets*, que nadie puede ver.
+2. Pulsa **uploading an existing file** y sube `alerta_pools.py` y `README.md`.
+3. Para el workflow: **Add file → Create new file**, escribe como nombre
+   `.github/workflows/alertas.yml` y pega el contenido del fichero `alertas.yml`. Pulsa **Commit**.
+
+### 3. Añade los secretos
+
+En el repositorio: **Settings → Secrets and variables → Actions → New repository secret**. Crea estos cinco (nombre exacto):
+
+| Nombre | Valor |
+|---|---|
+| `TELEGRAM_TOKEN` | El token de @BotFather |
+| `TELEGRAM_CHAT_ID` | Tu chat ID |
+| `WALLET_NUCLEO` | Dirección pública (0x…) de la wallet del Núcleo |
+| `WALLET_TACTICO` | Dirección pública de la wallet del Táctico |
+| `WALLET_ACUMULACION` | Dirección pública de la wallet de Acumulación |
+
+⚠️ Solo direcciones públicas. **Nunca** una clave privada ni una frase semilla.
+
+### 4. Prueba
+
+1. Pestaña **Actions** → si pide permiso, pulsa *I understand… enable them*.
+2. Elige **Alertas pools HYPE-UBTC** → **Run workflow** → modo `test` → Run.
+3. En 1 minuto recibirás en Telegram:
+   - Un mensaje de prueba con dos comprobaciones (✅ HyperSwap y ✅ Project X).
+   - El resumen con tus tres posiciones.
+
+Si una comprobación sale con ⚠️, avisa a Claude con el mensaje exacto.
+
+A partir de aquí funciona solo.
+
+## Ajustes
+
+Todo está en la sección `CONFIGURACIÓN` al principio de `alerta_pools.py` (se edita desde la web de GitHub con el lápiz ✏️):
+
+- `NIVELES`: niveles del ratio y el texto de acción. **Actualízalos cada vez que recoloques posiciones.**
+- `ESTRATEGIAS`: días fuera de rango antes de avisar (3 Táctico, 7 Núcleo).
+- `DEPEG_ALERTA`: umbral de la paridad UBTC/BTC.
+
+Para cambiar la frecuencia, edita `cron` en `alertas.yml` (`*/10` = cada 10 minutos).
+
+## Bueno saber
+
+- **Retrasos**: GitHub no garantiza la hora exacta; en momentos de carga una ejecución puede llegar con 5-15 minutos de retraso. Para alertas de rango es suficiente.
+- **Primera ejecución**: memoriza el estado actual sin enviar alertas; avisa a partir de los cambios siguientes.
+- **Inactividad**: GitHub desactiva las tareas programadas de repos públicos tras 60 días sin actividad. El bot hace un pequeño commit el día 1 de cada mes para evitarlo.
+- **Fallos**: si no puede leer datos durante ~1 hora seguida, te avisa por Telegram.
+- **Posiciones**: detecta solas las posiciones HYPE/UBTC abiertas en HyperSwap y Project X de cada wallet. Si cierras una y abres otra, la nueva aparece sola.

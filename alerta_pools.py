@@ -66,7 +66,7 @@ NIVELES = [
     {"nivel": 0.00143, "dir": "up",
      "accion": "El Núcleo también es 100 % UBTC: objetivo cumplido. Espera 7 días y "
                "reconstruye las 3 posiciones con los mismos %. No compres HYPE de golpe."},
-    {"nivel": 0.00123, "dir": "down",
+    {"nivel": 0.00122, "dir": "down",
      "accion": "El Táctico es 100 % HYPE y la Acumulación está comprando. Espera 3 días; "
                "si sigue por debajo, recoloca el Táctico."},
     {"nivel": 0.00115, "dir": "down",

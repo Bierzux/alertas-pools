@@ -1,10 +1,9 @@
 name: Alertas pools HYPE-UBTC
 
+# Se lanza desde cron-job.org (cada 10 min con modo=check y a las 08:00 con modo=resumen)
+# o a mano con el botón "Run workflow". El cron interno de GitHub no se usa: no es fiable.
 on:
-  schedule:
-    - cron: "*/10 * * * *"   # comprobación cada 10 minutos
-    - cron: "0 7 * * *"      # resumen diario: 08:00 en Madrid en invierno (09:00 en verano)
-  workflow_dispatch:          # botón "Run workflow" para lanzarlo a mano
+  workflow_dispatch:
     inputs:
       modo:
         description: "check, resumen o test"

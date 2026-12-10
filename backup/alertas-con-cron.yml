@@ -1,0 +1,80 @@
+name: Alertas pools HYPE-UBTC
+
+# COPIA DE SEGURIDAD: versión con el cron interno de GitHub.
+# Para usarla, copia su contenido en .github/workflows/alertas.yml
+# y desactiva los cronjobs de cron-job.org para no duplicar ejecuciones.
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # comprobación cada 10 minutos
+    - cron: "0 7 * * *"      # resumen diario: 08:00 en Madrid en invierno (09:00 en verano)
+  workflow_dispatch:          # botón "Run workflow" para lanzarlo a mano
+    inputs:
+      modo:
+        description: "check, resumen o test"
+        required: true
+        default: "test"
+
+permissions:
+  contents: write             # solo para el "latido" mensual que evita que GitHub lo desactive
+
+concurrency:
+  group: alertas
+  cancel-in-progress: false
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Recuperar estado anterior
+        uses: actions/cache/restore@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
+          restore-keys: estado-
+
+      - name: Elegir modo
+        id: modo
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "modo=${{ github.event.inputs.modo }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "0 7 * * *" ]; then
+            echo "modo=resumen" >> "$GITHUB_OUTPUT"
+          else
+            echo "modo=check" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ejecutar alertas
+        env:
+          MODO: ${{ steps.modo.outputs.modo }}
+          STATE_FILE: estado.json
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WALLET_NUCLEO: ${{ secrets.WALLET_NUCLEO }}
+          WALLET_TACTICO: ${{ secrets.WALLET_TACTICO }}
+          WALLET_ACUMULACION: ${{ secrets.WALLET_ACUMULACION }}
+        run: python alerta_pools.py
+
+      - name: Guardar estado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
+
+      - name: Latido mensual (evita la desactivación por inactividad)
+        if: steps.modo.outputs.modo == 'resumen'
+        run: |
+          if [ "$(date -u +%d)" = "01" ]; then
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > latido.txt
+            git config user.name "bot-alertas"
+            git config user.email "bot-alertas@users.noreply.github.com"
+            git add latido.txt
+            git commit -m "Latido mensual" && git push || true
+          fi

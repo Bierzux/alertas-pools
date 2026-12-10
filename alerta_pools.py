@@ -82,6 +82,7 @@ DEPEG_ALERTA = 0.01         # avisa si UBTC se separa de BTC más de un 1 %
 DEPEG_RESET = 0.005         # se rearma cuando vuelve a menos de 0,5 %
 FALLOS_PARA_AVISAR = 6      # avisa si falla 6 ejecuciones seguidas (~1 h)
 ZONA = ZoneInfo("Europe/Madrid")
+OBJETIVO_SEMANAL_USD = 1500 * 12 / 52   # ≈ 346 $: objetivo mensual repartido por semanas
 
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -532,11 +533,19 @@ def resumen(snap, st):
             lineas.append(f"  Valor: {num(p['valor_ubtc'], 5)} UBTC{usd(p['valor_ubtc'], btc)}"
                           f" · {num(p['hype'], 2)} HYPE + {num(p['ubtc'], 5)} UBTC")
             lineas.append(f"  Comisiones: {num(p['fees_hype'], 4)} HYPE + "
-                          f"{num(p['fees_ubtc'], 6)} UBTC{usd(p['fees_total_ubtc'], btc)}")
+                          f"{num(p['fees_ubtc'], 6)} UBTC = <b>{num(p['fees_total_ubtc'], 6)} UBTC</b>"
+                          f"{usd(p['fees_total_ubtc'], btc)}")
             total_v += p["valor_ubtc"]
             total_f += p["fees_total_ubtc"]
     lineas += ["", f"💼 Total: {num(total_v, 5)} UBTC{usd(total_v, btc)}",
                f"💰 Comisiones pendientes: {num(total_f, 6)} UBTC{usd(total_f, btc)}"]
+    if datetime.now(ZONA).weekday() == 6 and btc:      # domingo: día de cosecha
+        sem = total_f * btc
+        retirar = min(sem, OBJETIVO_SEMANAL_USD)
+        lineas += ["", "🗓️ <b>Domingo de cosecha</b>",
+                   f"Comisiones pendientes: ≈{num(sem, 0)} $ (objetivo semanal {num(OBJETIVO_SEMANAL_USD, 0)} $)",
+                   f"👉 Haz la foto en la Excel, cobra y retira hasta {num(retirar, 0)} $; "
+                   f"reinvierte el resto ({num(max(sem - retirar, 0), 0)} $)."]
     st["ratio_resumen_anterior"] = r
     return "\n".join(lineas)
 

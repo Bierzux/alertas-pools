@@ -4,7 +4,7 @@ Vigila tus pools de HyperEVM y te avisa por Telegram. **Solo lee la blockchain**
 
 ## Qué hace
 
-| Cada 10 minutos | Cada día a las 08:00 (09:00 en verano) |
+| Cada 10 minutos | Cada día a las 20:00 (los domingos, con el bloque «Domingo de cosecha») |
 |---|---|
 | Avisa si el ratio HYPE/UBTC cruza 0,00139 · 0,00143 · 0,00123 · 0,00115 · 0,00107, con la acción a tomar | Resumen: ratio, precios, estado de cada posición, valor y comisiones pendientes |
 | Avisa si una posición entra o sale de rango | |
@@ -61,12 +61,20 @@ Todo está en la sección `CONFIGURACIÓN` al principio de `alerta_pools.py` (se
 - `ESTRATEGIAS`: días fuera de rango antes de avisar (3 Táctico, 7 Núcleo).
 - `DEPEG_ALERTA`: umbral de la paridad UBTC/BTC.
 
-Para cambiar la frecuencia, edita `cron` en `alertas.yml` (`*/10` = cada 10 minutos).
+## Programación (cron-job.org)
+
+El cron interno de GitHub no funcionaba de forma fiable, así que el bot se lanza desde **cron-job.org**, que llama a la API de GitHub:
+
+- URL: `https://api.github.com/repos/Bierzux/<repositorio>/actions/workflows/alertas.yml/dispatches` · método `POST`
+- Cabeceras: `Authorization: Bearer <token>` · `Accept: application/vnd.github+json` · `X-GitHub-Api-Version: 2022-11-28` · `User-Agent: cron-alertas`
+- Cronjob 1, cada 10 minutos: body `{"ref":"main","inputs":{"modo":"check"}}`
+- Cronjob 2, cada día a las 20:00 (Europe/Madrid): body `{"ref":"main","inputs":{"modo":"resumen"}}`
+- Token: fine-grained, solo este repositorio, permiso *Actions: Read and write*. **Tiene fecha de caducidad: renuévalo antes y actualiza la cabecera en los dos cronjobs.**
+
+La versión del workflow con el cron de GitHub está guardada en `backup/alertas-con-cron.yml`.
 
 ## Bueno saber
 
-- **Retrasos**: GitHub no garantiza la hora exacta; en momentos de carga una ejecución puede llegar con 5-15 minutos de retraso. Para alertas de rango es suficiente.
 - **Primera ejecución**: memoriza el estado actual sin enviar alertas; avisa a partir de los cambios siguientes.
-- **Inactividad**: GitHub desactiva las tareas programadas de repos públicos tras 60 días sin actividad. El bot hace un pequeño commit el día 1 de cada mes para evitarlo.
 - **Fallos**: si no puede leer datos durante ~1 hora seguida, te avisa por Telegram.
 - **Posiciones**: detecta solas las posiciones HYPE/UBTC abiertas en HyperSwap y Project X de cada wallet. Si cierras una y abres otra, la nueva aparece sola.

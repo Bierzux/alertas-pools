@@ -23,7 +23,7 @@ Vigila tus pools de HyperEVM y te avisa por Telegram. **Solo lee la blockchain**
 
 1. En github.com: **New repository** → nombre `alertas-pools` → **Public** → Create.
    - Público = minutos de GitHub Actions gratis e ilimitados. Tus wallets y el token van en *Secrets*, que nadie puede ver.
-2. Pulsa **uploading an existing file** y sube `alerta_pools.py` y `README.md`.
+2. Pulsa **uploading an existing file** y sube `alerta_pools.py`, `config.toml` y `README.md`.
 3. Para el workflow: **Add file → Create new file**, escribe como nombre
    `.github/workflows/alertas.yml` y pega el contenido del fichero `alertas.yml`. Pulsa **Commit**.
 
@@ -53,13 +53,20 @@ Si una comprobación sale con ⚠️, avisa a Claude con el mensaje exacto.
 
 A partir de aquí funciona solo.
 
-## Ajustes
+## Ajustes: `config.toml`
 
-Todo está en la sección `CONFIGURACIÓN` al principio de `alerta_pools.py` (se edita desde la web de GitHub con el lápiz ✏️):
+Todo lo que puedes querer cambiar está en **`config.toml`** (en la raíz del repositorio). No hace falta tocar `alerta_pools.py`.
 
-- `NIVELES`: niveles del ratio y el texto de acción. **Actualízalos cada vez que recoloques posiciones.**
-- `ESTRATEGIAS`: días fuera de rango antes de avisar (3 Táctico, 7 Núcleo).
-- `DEPEG_ALERTA`: umbral de la paridad UBTC/BTC.
+- **Niveles de alerta** (`[[nivel]]`): valor, dirección (`"sube"` / `"baja"`) y texto de acción. **Actualízalos cada vez que recoloques posiciones.**
+- **Estrategias** (`[[estrategia]]`): días fuera de rango antes de avisar de recolocar.
+- **General**: objetivo mensual, umbral de paridad UBTC/BTC y margen anti-repetición.
+
+Cómo editarlo:
+1. En GitHub, abre `config.toml` → lápiz ✏️ → cambia los valores → **Commit changes**.
+2. Decimales con **punto** (`0.00139`) y textos **entre comillas**.
+3. Lanza el bot en modo `test`: te enviará por Telegram los niveles que ha leído.
+
+Si te equivocas, el bot te avisa por Telegram (una sola vez) indicando la línea o el nivel con el error, y deja de vigilar hasta que lo corrijas. Cuando lo arreglas, te confirma que vuelve a funcionar. Los niveles nuevos se memorizan en silencio en la primera ejecución y avisan a partir de ahí.
 
 ## Programación (cron-job.org)
 

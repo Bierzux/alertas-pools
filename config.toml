@@ -1,0 +1,76 @@
+# ═══════════════════════════════════════════════════════════════════
+#  CONFIGURACIÓN DEL BOT DE ALERTAS · Pools HYPE/UBTC
+# ═══════════════════════════════════════════════════════════════════
+#  Reglas para editar sin errores:
+#   · Los decimales van con PUNTO: 0.00139  (no 0,00139)
+#   · Los textos van entre comillas: "texto"
+#   · Las líneas que empiezan por # son comentarios: no hacen nada
+#   · Tras guardar, lanza el bot en modo "test": te enviará por Telegram
+#     los niveles que ha leído. Si algo está mal, te dirá qué línea revisar.
+# ═══════════════════════════════════════════════════════════════════
+
+
+[general]
+objetivo_mensual_usd = 1500       # el objetivo semanal se calcula solo (×12/52)
+depeg_alerta_pct = 1.0            # avisa si UBTC se separa de BTC más de este %
+histeresis_pct = 0.2              # margen para no repetir avisos si el precio oscila en un nivel
+
+
+# ─── ESTRATEGIAS ────────────────────────────────────────────────────
+# dias_para_recolocar: aviso cuando lleva X días fuera de rango (0 = no avisar)
+# wallet_secret: nombre del Secret de GitHub con la dirección de la wallet
+
+[[estrategia]]
+nombre = "Núcleo"
+wallet_secret = "WALLET_NUCLEO"
+dias_para_recolocar = 7
+
+[[estrategia]]
+nombre = "Táctico"
+wallet_secret = "WALLET_TACTICO"
+dias_para_recolocar = 3
+
+[[estrategia]]
+nombre = "Acumulación"
+wallet_secret = "WALLET_ACUMULACION"
+dias_para_recolocar = 0
+
+
+# ─── NIVELES DE ALERTA DEL RATIO (UBTC por HYPE) ────────────────────
+# Actualízalos cada vez que recoloques posiciones.
+# Cada nivel es un bloque [[nivel]] con:
+#   valor     = el ratio (con punto)
+#   direccion = "sube"  → avisa cuando el ratio lo cruza hacia arriba
+#               "baja"  → avisa cuando el ratio lo cruza hacia abajo
+#   accion    = qué hacer cuando salte (lo verás en el mensaje)
+# Para añadir un nivel, copia un bloque entero. Para quitarlo, bórralo entero.
+
+# Rangos actuales (referencia, no los usa el bot):
+#   Núcleo       0.00107 – 0.00143   (HyperSwap)
+#   Táctico      0.00122 – 0.00139   (Project X)
+#   Acumulación  0.00115 – 0.00129   (Project X, solo UBTC)
+
+[[nivel]]
+valor = 0.00139
+direccion = "sube"
+accion = "El Táctico ya es 100 % UBTC. Espera 3 días; si sigue por encima, recoloca el Táctico con −7 %/+5 % sobre el nuevo precio."
+
+[[nivel]]
+valor = 0.00143
+direccion = "sube"
+accion = "El Núcleo también es 100 % UBTC: objetivo cumplido. Espera 7 días y reconstruye las 3 posiciones con los mismos %. No compres HYPE de golpe."
+
+[[nivel]]
+valor = 0.00122
+direccion = "baja"
+accion = "El Táctico es 100 % HYPE y la Acumulación está comprando. Espera 3 días; si sigue por debajo, recoloca el Táctico."
+
+[[nivel]]
+valor = 0.00115
+direccion = "baja"
+accion = "La Acumulación es toda HYPE (comprado barato). No hagas nada: si el ratio rebota, lo vuelve a vender a UBTC."
+
+[[nivel]]
+valor = 0.00107
+direccion = "baja"
+accion = "El Núcleo también es todo HYPE: exposición máxima a HYPE. Revisa el análisis antes de mover nada."

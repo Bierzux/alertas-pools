@@ -9,7 +9,8 @@ Qué vigila:
      de rango, días fuera de rango, valor y comisiones pendientes.
   4. Resumen diario.
 
-No necesita librerías externas (solo Python 3.10+).
+No necesita librerías externas (solo Python 3.11+).
+Los niveles, estrategias y objetivos se configuran en config.toml.
 No firma transacciones ni usa claves privadas: solo LEE la blockchain.
 
 Variables de entorno (en GitHub van como "Secrets"):
@@ -20,6 +21,8 @@ Variables de entorno (en GitHub van como "Secrets"):
 """
 
 import json
+import re
+import tomllib
 import math
 import os
 import sys
@@ -48,41 +51,17 @@ POSITION_MANAGERS = {
     "Project X": "0xeaD19AE861c29bBb2101E834922B2FEee69B9091",
 }
 
-# Estrategias: nombre -> (variable de entorno con la wallet, días fuera de
-# rango tras los que avisar de recolocar; None = no avisar)
-ESTRATEGIAS = {
-    "Núcleo": ("WALLET_NUCLEO", 7),
-    "Táctico": ("WALLET_TACTICO", 3),
-    "Acumulación": ("WALLET_ACUMULACION", None),
-}
-
-# Niveles del ratio y qué hacer al cruzarlos.
-#   dir "up"   -> avisa al cruzar hacia arriba
-#   dir "down" -> avisa al cruzar hacia abajo
-NIVELES = [
-    {"nivel": 0.00139, "dir": "up",
-     "accion": "El Táctico ya es 100 % UBTC. Espera 3 días; si sigue por encima, "
-               "recoloca el Táctico con −7 %/+5 % sobre el nuevo precio."},
-    {"nivel": 0.00143, "dir": "up",
-     "accion": "El Núcleo también es 100 % UBTC: objetivo cumplido. Espera 7 días y "
-               "reconstruye las 3 posiciones con los mismos %. No compres HYPE de golpe."},
-    {"nivel": 0.00122, "dir": "down",
-     "accion": "El Táctico es 100 % HYPE y la Acumulación está comprando. Espera 3 días; "
-               "si sigue por debajo, recoloca el Táctico."},
-    {"nivel": 0.00115, "dir": "down",
-     "accion": "La Acumulación es toda HYPE (comprado barato). No hagas nada: si el "
-               "ratio rebota, lo vuelve a vender a UBTC."},
-    {"nivel": 0.00107, "dir": "down",
-     "accion": "El Núcleo también es todo HYPE: exposición máxima a HYPE. Revisa el "
-               "análisis antes de mover nada."},
-]
-
-HISTERESIS = 0.002          # 0,2 %: evita avisos repetidos si el precio oscila en el nivel
-DEPEG_ALERTA = 0.01         # avisa si UBTC se separa de BTC más de un 1 %
-DEPEG_RESET = 0.005         # se rearma cuando vuelve a menos de 0,5 %
 FALLOS_PARA_AVISAR = 6      # avisa si falla 6 ejecuciones seguidas (~1 h)
 ZONA = ZoneInfo("Europe/Madrid")
-OBJETIVO_SEMANAL_USD = 1500 * 12 / 52   # ≈ 346 $: objetivo mensual repartido por semanas
+
+# Lo que el usuario ajusta (niveles, estrategias, objetivos) vive en config.toml.
+# Estos valores se rellenan al arrancar con cargar_config().
+ESTRATEGIAS = {}            # nombre -> (secret de la wallet, días para recolocar o None)
+NIVELES = []                # [{"nivel": float, "dir": "up"/"down", "accion": str}]
+HISTERESIS = 0.002
+DEPEG_ALERTA = 0.01
+DEPEG_RESET = 0.005
+OBJETIVO_SEMANAL_USD = 1500 * 12 / 52
 
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -101,6 +80,92 @@ SEL = {
 }
 MAX_U128 = (1 << 128) - 1
 Q96 = 1 << 96
+
+
+# ─────────────────────────────── configuración ───────────────────────────────
+
+class ConfigError(Exception):
+    pass
+
+
+def cargar_config(path):
+    """Lee y valida config.toml. Lanza ConfigError con un mensaje claro."""
+    global ESTRATEGIAS, NIVELES, HISTERESIS, DEPEG_ALERTA, DEPEG_RESET, OBJETIVO_SEMANAL_USD
+    try:
+        with open(path, "rb") as f:
+            cfg = tomllib.load(f)
+    except FileNotFoundError:
+        raise ConfigError(f"No encuentro {path}. Súbelo a la raíz del repositorio.")
+    except tomllib.TOMLDecodeError as e:
+        m = re.search(r"line (\d+)", str(e))
+        linea = f"en la línea {m.group(1)}" if m else "(no sé en qué línea)"
+        raise ConfigError(f"config.toml tiene un error de formato {linea}. Lo más habitual: "
+                          "decimal con coma en vez de punto (0,00139 → 0.00139) "
+                          "o un texto sin comillas.")
+
+    errores = []
+    g = cfg.get("general", {})
+
+    def numero(dic, clave, defecto, donde, minimo=None, maximo=None):
+        v = dic.get(clave, defecto)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            errores.append(f"{donde}: «{clave}» debe ser un número (con punto decimal), no {v!r}")
+            return defecto
+        if (minimo is not None and v < minimo) or (maximo is not None and v > maximo):
+            errores.append(f"{donde}: «{clave}» = {v} está fuera de lo razonable ({minimo} – {maximo})")
+        return v
+
+    obj = numero(g, "objetivo_mensual_usd", 1500, "[general]", 0, 1_000_000)
+    depeg = numero(g, "depeg_alerta_pct", 1.0, "[general]", 0.1, 20)
+    hist = numero(g, "histeresis_pct", 0.2, "[general]", 0, 5)
+
+    estr = {}
+    for i, e in enumerate(cfg.get("estrategia", []), 1):
+        donde = f"estrategia nº {i}"
+        nombre = e.get("nombre")
+        secret = e.get("wallet_secret")
+        if not isinstance(nombre, str) or not nombre.strip():
+            errores.append(f"{donde}: falta «nombre» entre comillas")
+            continue
+        if not isinstance(secret, str) or not secret.strip():
+            errores.append(f"{donde} ({nombre}): falta «wallet_secret» entre comillas")
+            continue
+        dias = numero(e, "dias_para_recolocar", 0, f"{donde} ({nombre})", 0, 365)
+        if nombre in estr:
+            errores.append(f"{donde}: la estrategia «{nombre}» está repetida")
+        estr[nombre] = (secret.strip(), dias if dias else None)
+    if not estr:
+        errores.append("No hay ninguna estrategia: falta al menos un bloque [[estrategia]]")
+
+    niveles, vistos = [], set()
+    for i, n in enumerate(cfg.get("nivel", []), 1):
+        donde = f"nivel nº {i}"
+        v = numero(n, "valor", None, donde, 0.0001, 0.01)
+        d = str(n.get("direccion", "")).strip().lower()
+        d = {"sube": "up", "up": "up", "baja": "down", "down": "down"}.get(d)
+        if d is None:
+            errores.append(f"{donde} ({v}): «direccion» debe ser \"sube\" o \"baja\"")
+        acc = n.get("accion", "")
+        if not isinstance(acc, str) or not acc.strip():
+            errores.append(f"{donde} ({v}): falta el texto de «accion» entre comillas")
+        if isinstance(v, (int, float)) and v in vistos:
+            errores.append(f"{donde}: el valor {v} está repetido")
+        if isinstance(v, (int, float)) and d:
+            vistos.add(v)
+            niveles.append({"nivel": float(v), "dir": d, "accion": str(acc).strip()})
+    if not niveles and not errores:
+        errores.append("No hay ningún nivel: falta al menos un bloque [[nivel]]")
+
+    if errores:
+        raise ConfigError("Errores en config.toml:\n• " + "\n• ".join(errores))
+
+    ESTRATEGIAS = estr
+    NIVELES = sorted(niveles, key=lambda x: -x["nivel"])
+    HISTERESIS = hist / 100
+    DEPEG_ALERTA = depeg / 100
+    DEPEG_RESET = DEPEG_ALERTA / 2
+    OBJETIVO_SEMANAL_USD = obj * 12 / 52
+    return cfg
 
 
 # ─────────────────────────────── utilidades ──────────────────────────────────
@@ -402,6 +467,10 @@ def evaluar_niveles(ratio, st):
     """Devuelve mensajes de niveles cruzados. Estado por nivel: 'arriba'/'abajo'."""
     msgs = []
     zonas = st.setdefault("niveles", {})
+    actuales = {f"{n['nivel']:.6f}" for n in NIVELES}
+    for k in list(zonas):
+        if k not in actuales:
+            del zonas[k]                         # nivel borrado de config.toml
     for n in NIVELES:
         k = f"{n['nivel']:.6f}"
         lvl = n["nivel"]
@@ -571,6 +640,22 @@ def main():
     modo = os.environ.get("MODO", "check").strip().lower()
     path = os.environ.get("STATE_FILE", "estado.json")
     st = cargar_estado(path)
+
+    try:
+        cargar_config(os.environ.get("CONFIG_FILE")
+                      or os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.toml"))
+    except ConfigError as e:
+        texto = str(e)
+        print("[error] config.toml no válido")
+        if modo == "test" or st.get("error_config") != texto:
+            telegram("⚠️ <b>No puedo usar config.toml</b>\n" + html.escape(texto)
+                     + "\n\nCorrígelo en GitHub. Mientras tanto no vigilo nada.")
+        st["error_config"] = texto
+        guardar_estado(path, st)
+        sys.exit(1)
+    if st.pop("error_config", None):
+        telegram("✅ config.toml corregido. Vuelvo a vigilar con los niveles nuevos.")
+
     chain = Chain(RPC_URL)
 
     try:
@@ -597,6 +682,14 @@ def main():
         cab = ["🤖 <b>Prueba del bot de alertas</b>",
                f"Ratio HYPE/UBTC ahora: {ratio_fmt(snap['ratio'])}"]
         cab += autocomprobacion(chain)
+        cab.append("")
+        cab.append("📋 <b>Niveles leídos de config.toml</b>")
+        for n in NIVELES:
+            flecha = "⬆️" if n["dir"] == "up" else "⬇️"
+            cab.append(f"{flecha} {ratio_fmt(n['nivel'])}")
+        dias = ", ".join(f"{k} {v} d" if v else f"{k} sin aviso" for k, (_, v) in ESTRATEGIAS.items())
+        cab.append(f"Recolocar tras: {dias}")
+        cab.append(f"Objetivo semanal: {num(OBJETIVO_SEMANAL_USD, 0)} $")
         telegram("\n".join(cab))
         telegram(resumen(snap, st))
     elif modo == "resumen":

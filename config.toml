@@ -61,9 +61,14 @@ direccion = "sube"
 accion = "El Núcleo también es 100 % UBTC: objetivo cumplido. Espera 7 días y reconstruye las 3 posiciones con los mismos %. No compres HYPE de golpe."
 
 [[nivel]]
+valor = 0.00129
+direccion = "baja"
+accion = "La Acumulación entra en rango y empieza a comprar HYPE barato con su UBTC. No hagas nada: es justo para lo que está."
+
+[[nivel]]
 valor = 0.00122
 direccion = "baja"
-accion = "El Táctico es 100 % HYPE y la Acumulación está comprando. Espera 3 días; si sigue por debajo, recoloca el Táctico."
+accion = "El Táctico es 100 % HYPE. La Acumulación ya ha pasado aprox. la mitad de su UBTC a HYPE. Espera 3 días; si sigue por debajo, recoloca el Táctico."
 
 [[nivel]]
 valor = 0.00115

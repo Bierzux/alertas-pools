@@ -6,8 +6,8 @@ Vigila tus pools de HyperEVM y te avisa por Telegram. **Solo lee la blockchain**
 
 | Cada 10 minutos | Cada día a las 20:00 (los domingos, con el bloque «Domingo de cosecha») |
 |---|---|
-| Avisa si el ratio HYPE/UBTC cruza 0,00139 · 0,00143 · 0,00123 · 0,00115 · 0,00107, con la acción a tomar | Resumen: ratio, precios, estado de cada posición, valor y comisiones pendientes |
-| Avisa si una posición entra o sale de rango | |
+| Avisa si el ratio HYPE/UBTC cruza los niveles de `config.toml` (hoy 0,00143 · 0,00139 · 0,00129 · 0,00122 · 0,00115 · 0,00107), con la acción a tomar | Resumen: ratio, precios, estado de cada posición, valor y comisiones pendientes |
+| Avisa si una posición entra o sale de rango (con margen anti-repetición: si el ratio oscila justo en el borde, no repite el aviso) | |
 | Avisa cuando el Táctico lleva más de 3 días fuera de rango o el Núcleo más de 7 | |
 | Avisa si UBTC se separa de BTC más de un 1 % | |
 
@@ -81,6 +81,10 @@ El cron interno de GitHub no funcionaba de forma fiable, así que el bot se lanz
 La versión del workflow con el cron de GitHub está guardada en `backup/alertas-con-cron.yml`.
 
 ## Bueno saber
+
+- **Workflow de solo lectura**: tiene permiso `contents: read` y no escribe nada en el repositorio. Ya no hace falta el «latido mensual» (GitHub solo desactiva los workflows con cron, y este se lanza desde cron-job.org); puedes borrar `latido.txt` si existe.
+- **Lecturas parciales**: si falla la lectura de un DEX en una wallet, el bot conserva el estado de esas posiciones (incluidos los días fuera de rango) y lo indica en el resumen. Si dura ~1 hora, te avisa por Telegram.
+- **Días fuera de rango**: se cuentan desde la salida real del rango. Solo se ponen a cero si la posición vuelve a entrar con claridad (más allá del margen anti-repetición).
 
 - **Primera ejecución**: memoriza el estado actual sin enviar alertas; avisa a partir de los cambios siguientes.
 - **Fallos**: si no puede leer datos durante ~1 hora seguida, te avisa por Telegram.

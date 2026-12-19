@@ -369,6 +369,59 @@ def precios_hyperliquid():
 
 # ──────────────────────────────── lectura ────────────────────────────────────
 
+def _leer_posiciones_dex(chain, dex, npm, wallet, pool_cache, factorias):
+    """Lee las posiciones HYPE/UBTC abiertas de una wallet en un DEX.
+    Lanza excepción si falla cualquier lectura (no devuelve listas a medias)."""
+    lista = []
+    for tid in chain.nft_ids(npm, wallet):
+        p = chain.position(npm, tid)
+        if p["liquidity"] == 0:
+            continue                             # posición cerrada
+        pair = {p["token0"], p["token1"]}
+        if pair != {WHYPE.lower(), UBTC.lower()}:
+            continue                             # solo nos interesa HYPE/UBTC
+        if npm not in factorias:
+            factorias[npm] = chain.factory(npm)
+        key = (npm, p["token0"], p["token1"], p["fee"])
+        if key not in pool_cache:
+            pool = chain.get_pool(factorias[npm], p["token0"], p["token1"], p["fee"])
+            sq, tk = chain.slot0(pool)
+            pool_cache[key] = (pool, sq, tk)
+        pool, sq, tk = pool_cache[key]
+        dd0, dd1 = chain.decimals(p["token0"]), chain.decimals(p["token1"])
+        a0, a1 = cantidades(p["liquidity"], sq, p["tickLower"], p["tickUpper"])
+        f0, f1 = chain.fees_pendientes(npm, tid, wallet)
+        a0, a1 = a0 / 10 ** dd0, a1 / 10 ** dd1
+        f0, f1 = f0 / 10 ** dd0, f1 / 10 ** dd1
+        hype_es_t0 = p["token0"] == WHYPE.lower()
+        if hype_es_t0:
+            hype, ubtc, fh, fu = a0, a1, f0, f1
+        else:
+            hype, ubtc, fh, fu = a1, a0, f1, f0
+        r_pool = ratio_desde_sqrt(sq, p["token0"], dd0, dd1)
+        ra = ratio_desde_tick(p["tickLower"], p["token0"], dd0, dd1)
+        rb = ratio_desde_tick(p["tickUpper"], p["token0"], dd0, dd1)
+        lo, hi = min(ra, rb), max(ra, rb)
+        # El lado se decide con los ticks (exacto), no comparando decimales.
+        # Si HYPE es token0, tick alto = ratio alto; si no, al revés.
+        en_rango = p["tickLower"] <= tk < p["tickUpper"]
+        if en_rango:
+            lado = "dentro"
+        else:
+            tick_arriba = tk >= p["tickUpper"]
+            lado = "arriba" if tick_arriba == hype_es_t0 else "abajo"
+        valor_ubtc = ubtc + hype * r_pool
+        fees_ubtc = fu + fh * r_pool
+        lista.append({
+            "id": f"{dex}#{tid}", "dex": dex, "fee": p["fee"],
+            "rango": (lo, hi), "en_rango": en_rango, "lado": lado,
+            "ratio_pool": r_pool,
+            "hype": hype, "ubtc": ubtc, "valor_ubtc": valor_ubtc,
+            "fees_hype": fh, "fees_ubtc": fu, "fees_total_ubtc": fees_ubtc,
+        })
+    return lista
+
+
 def leer_todo(chain):
     """Lee ratio, precios y posiciones. Devuelve un dict 'snapshot'."""
     t0, t1 = chain.pool_tokens(POOL_REFERENCIA)
@@ -386,57 +439,22 @@ def leer_todo(chain):
     for nombre, (env, _) in ESTRATEGIAS.items():
         wallet = os.environ.get(env, "").strip()
         lista = []
+        incompleta = []                          # DEX que no se han podido leer
         if not wallet:
-            estrategias[nombre] = {"wallet": None, "posiciones": []}
+            estrategias[nombre] = {"wallet": None, "posiciones": [], "incompleta": []}
             continue
         for dex, npm in POSITION_MANAGERS.items():
+            # Si falla CUALQUIER lectura de este DEX, se descarta el DEX entero
+            # y se marca como incompleto: así no se borra su estado (días fuera
+            # de rango) por un fallo pasajero del RPC.
             try:
-                ids = chain.nft_ids(npm, wallet)
+                lista += _leer_posiciones_dex(chain, dex, npm, wallet,
+                                              pool_cache, factorias)
             except Exception as e:  # noqa: BLE001
-                print(f"[aviso] {dex}: no puedo listar NFTs ({type(e).__name__})")
-                continue
-            for tid in ids:
-                p = chain.position(npm, tid)
-                if p["liquidity"] == 0:
-                    continue                     # posición cerrada
-                pair = {p["token0"], p["token1"]}
-                if pair != {WHYPE.lower(), UBTC.lower()}:
-                    continue                     # solo nos interesa HYPE/UBTC
-                if npm not in factorias:
-                    factorias[npm] = chain.factory(npm)
-                key = (npm, p["token0"], p["token1"], p["fee"])
-                if key not in pool_cache:
-                    pool = chain.get_pool(factorias[npm], p["token0"], p["token1"], p["fee"])
-                    sq, tk = chain.slot0(pool)
-                    pool_cache[key] = (pool, sq, tk)
-                pool, sq, tk = pool_cache[key]
-                dd0, dd1 = chain.decimals(p["token0"]), chain.decimals(p["token1"])
-                a0, a1 = cantidades(p["liquidity"], sq, p["tickLower"], p["tickUpper"])
-                f0, f1 = chain.fees_pendientes(npm, tid, wallet)
-                a0, a1 = a0 / 10 ** dd0, a1 / 10 ** dd1
-                f0, f1 = f0 / 10 ** dd0, f1 / 10 ** dd1
-                if p["token0"] == WHYPE.lower():
-                    hype, ubtc, fh, fu = a0, a1, f0, f1
-                else:
-                    hype, ubtc, fh, fu = a1, a0, f1, f0
-                r_pool = ratio_desde_sqrt(sq, p["token0"], dd0, dd1)
-                ra = ratio_desde_tick(p["tickLower"], p["token0"], dd0, dd1)
-                rb = ratio_desde_tick(p["tickUpper"], p["token0"], dd0, dd1)
-                lo, hi = min(ra, rb), max(ra, rb)
-                en_rango = p["tickLower"] <= tk < p["tickUpper"]
-                if en_rango:
-                    lado = "dentro"
-                else:
-                    lado = "arriba" if r_pool >= hi else "abajo"
-                valor_ubtc = ubtc + hype * r_pool
-                fees_ubtc = fu + fh * r_pool
-                lista.append({
-                    "id": f"{dex}#{tid}", "dex": dex, "fee": p["fee"],
-                    "rango": (lo, hi), "en_rango": en_rango, "lado": lado,
-                    "hype": hype, "ubtc": ubtc, "valor_ubtc": valor_ubtc,
-                    "fees_hype": fh, "fees_ubtc": fu, "fees_total_ubtc": fees_ubtc,
-                })
-        estrategias[nombre] = {"wallet": wallet, "posiciones": lista}
+                print(f"[aviso] {nombre} · {dex}: lectura fallida ({type(e).__name__})")
+                incompleta.append(dex)
+        estrategias[nombre] = {"wallet": wallet, "posiciones": lista,
+                               "incompleta": incompleta}
 
     return {"ratio": ratio, "precios": precios, "btc_usd": btc_usd,
             "estrategias": estrategias, "pool_ref_tokens": (t0, t1)}
@@ -522,13 +540,36 @@ def texto_lado(lado):
             "abajo": "fuera por abajo ⬇️ (100 % HYPE)"}[lado]
 
 
+def lado_confirmado(p, previo):
+    """Lado «oficial» de una posición para los avisos, con el mismo margen
+    anti-repetición que los niveles. Si el ratio está a menos de
+    HISTERESIS de un borde del rango, se mantiene el lado anterior: así un
+    ratio que oscila sobre el borde no manda un aviso cada 10 minutos."""
+    if previo is None:
+        return p["lado"]
+    lo, hi = p["rango"]
+    r = p["ratio_pool"]
+    if p["lado"] == "arriba" and r > hi * (1 + HISTERESIS):
+        return "arriba"
+    if p["lado"] == "abajo" and r < lo * (1 - HISTERESIS):
+        return "abajo"
+    if p["lado"] == "dentro" and lo * (1 + HISTERESIS) <= r <= hi * (1 - HISTERESIS):
+        return "dentro"
+    if p["lado"] != "dentro" and previo != "dentro" and previo != p["lado"]:
+        return p["lado"]                         # saltó el rango entero de golpe
+    return previo                                # dentro de la banda: no cambia
+
+
 def evaluar_posiciones(snap, st):
     msgs = []
     pos_st = st.setdefault("posiciones", {})
     vistos = set()
+    protegidas = set()                           # (estrategia, dex) no leídos esta vez
     btc = snap["btc_usd"]
     for nombre, info in snap["estrategias"].items():
         dias_aviso = ESTRATEGIAS[nombre][1]
+        for dex in info.get("incompleta", []):
+            protegidas.add((nombre, dex))
         for p in info["posiciones"]:
             key = f"{nombre}|{p['id']}"
             vistos.add(key)
@@ -538,35 +579,53 @@ def evaluar_posiciones(snap, st):
                                "fuera_desde": None if p["en_rango"] else ahora().isoformat(),
                                "aviso_recolocar": False}
                 continue
-            if p["lado"] != prev["lado"]:
+
+            # El contador de días empieza en la salida REAL del rango, aunque
+            # el aviso espere a que el ratio supere el margen.
+            if not p["en_rango"] and not prev.get("fuera_desde"):
+                prev["fuera_desde"] = ahora().isoformat()
+
+            lado = lado_confirmado(p, prev["lado"])
+            if lado != prev["lado"]:
                 rng = f"{ratio_fmt(p['rango'][0])} – {ratio_fmt(p['rango'][1])}"
                 extra = ""
-                if nombre == "Acumulación" and p["lado"] == "dentro":
+                if nombre == "Acumulación" and lado == "dentro":
                     extra = "\n👉 Normal: está comprando HYPE barato. No hagas nada."
-                elif nombre == "Acumulación" and p["lado"] == "arriba":
+                elif nombre == "Acumulación" and lado == "arriba":
                     extra = "\n👉 Ciclo cerrado: ha vuelto a vender el HYPE por UBTC."
-                elif p["lado"] != "dentro":
+                elif lado != "dentro":
                     extra = (f"\n👉 Regla: si sigue fuera más de {dias_aviso} días, recoloca."
                              if dias_aviso else "")
                 msgs.append(
-                    f"📍 <b>{nombre}</b> ({p['dex']}): {texto_lado(p['lado'])}\n"
-                    f"Rango {rng} · ratio {ratio_fmt(snap['ratio'])}{extra}")
-                prev["lado"] = p["lado"]
-                prev["fuera_desde"] = None if p["en_rango"] else ahora().isoformat()
+                    f"📍 <b>{nombre}</b> ({p['dex']}): {texto_lado(lado)}\n"
+                    f"Rango {rng} · ratio {ratio_fmt(p['ratio_pool'])}{extra}")
+                if lado == "dentro":
+                    prev["fuera_desde"] = None
+                elif prev["lado"] != "dentro":           # cruzó el rango entero
+                    prev["fuera_desde"] = ahora().isoformat()
+                prev["lado"] = lado
                 prev["aviso_recolocar"] = False
+            elif lado == "dentro" and p["en_rango"] and prev.get("fuera_desde"):
+                prev["fuera_desde"] = None           # rozó el borde y volvió: no cuenta
+
             # aviso de recolocar tras X días fuera (no aplica a Acumulación)
-            if (not p["en_rango"] and dias_aviso and not prev.get("aviso_recolocar")
+            if (lado != "dentro" and not p["en_rango"] and dias_aviso
+                    and not prev.get("aviso_recolocar")
                     and dias_desde(prev.get("fuera_desde")) >= dias_aviso):
                 prev["aviso_recolocar"] = True
                 msgs.append(
                     f"⏰ <b>{nombre}</b> lleva más de {dias_aviso} días fuera de rango "
-                    f"({texto_lado(p['lado'])}).\n"
+                    f"({texto_lado(lado)}).\n"
                     f"👉 Toca recolocarlo con los mismos % sobre el ratio actual "
                     f"({ratio_fmt(snap['ratio'])}). Cobra antes las comisiones "
                     f"({num(p['fees_total_ubtc'], 6)} UBTC{usd(p['fees_total_ubtc'], btc)}).")
     for key in list(pos_st):
-        if key not in vistos:
-            del pos_st[key]                       # posición cerrada: olvidarla
+        if key in vistos:
+            continue
+        nombre, _, pid = key.partition("|")
+        if (nombre, pid.split("#")[0]) in protegidas:
+            continue                              # no se pudo leer: conservar su estado
+        del pos_st[key]                           # posición cerrada: olvidarla
     return msgs
 
 
@@ -589,8 +648,11 @@ def resumen(snap, st):
         if not info["wallet"]:
             lineas.append(f"<b>{nombre}</b>: wallet sin configurar")
             continue
+        for dex in info.get("incompleta", []):
+            lineas.append(f"⚠️ <b>{nombre}</b>: no he podido leer {dex} en esta ejecución")
         if not info["posiciones"]:
-            lineas.append(f"<b>{nombre}</b>: sin posiciones HYPE/UBTC abiertas")
+            if not info.get("incompleta"):
+                lineas.append(f"<b>{nombre}</b>: sin posiciones HYPE/UBTC abiertas")
             continue
         for p in info["posiciones"]:
             key = f"{nombre}|{p['id']}"
@@ -638,6 +700,9 @@ def autocomprobacion(chain):
 
 def main():
     modo = os.environ.get("MODO", "check").strip().lower()
+    if modo not in ("check", "resumen", "test"):
+        print(f"[aviso] modo desconocido «{modo}»: uso check")
+        modo = "check"
     path = os.environ.get("STATE_FILE", "estado.json")
     st = cargar_estado(path)
 
@@ -652,7 +717,9 @@ def main():
                      + "\n\nCorrígelo en GitHub. Mientras tanto no vigilo nada.")
         st["error_config"] = texto
         guardar_estado(path, st)
-        sys.exit(1)
+        # Salida «correcta» salvo en modo test: el aviso ya va por Telegram
+        # (una sola vez) y así GitHub no manda un correo de fallo cada 10 min.
+        sys.exit(1 if modo == "test" else 0)
     if st.pop("error_config", None):
         telegram("✅ config.toml corregido. Vuelvo a vigilar con los niveles nuevos.")
 
@@ -672,6 +739,21 @@ def main():
     if st.get("fallos", 0) >= FALLOS_PARA_AVISAR:
         telegram("✅ Vuelvo a leer datos correctamente.")
     st["fallos"] = 0
+
+    # Lecturas parciales: un DEX de alguna wallet no se ha podido leer.
+    # Se conserva su estado y se avisa si dura ~1 hora.
+    parciales = sorted({f"{n} · {d}" for n, i in snap["estrategias"].items()
+                        for d in i.get("incompleta", [])})
+    if parciales:
+        st["fallos_parciales"] = st.get("fallos_parciales", 0) + 1
+        if st["fallos_parciales"] == FALLOS_PARA_AVISAR:
+            telegram("⚠️ Desde hace ~1 hora no puedo leer: " + ", ".join(parciales)
+                     + ". Sigo vigilando el resto; las alertas de esas posiciones "
+                       "quedan en pausa hasta que vuelva a leerlas.")
+    else:
+        if st.get("fallos_parciales", 0) >= FALLOS_PARA_AVISAR:
+            telegram("✅ Vuelvo a leer todas las posiciones correctamente.")
+        st["fallos_parciales"] = 0
 
     msgs = []
     msgs += evaluar_paridad(snap["precios"], st)

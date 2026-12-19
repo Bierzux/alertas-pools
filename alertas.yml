@@ -1,0 +1,62 @@
+name: Alertas pools HYPE-UBTC
+
+# Se lanza desde cron-job.org (cada 10 min con modo=check y a las 20:00, hora
+# de Madrid, con modo=resumen) o a mano con el botón "Run workflow".
+# No usa el cron interno de GitHub (no era fiable): la versión con cron está
+# en backup/alertas-con-cron.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "check, resumen o test"
+        required: true
+        default: "test"
+        type: choice
+        options:
+          - check
+          - resumen
+          - test
+
+# Solo lectura: el bot no escribe nada en el repositorio.
+permissions:
+  contents: read
+
+concurrency:
+  group: alertas
+  cancel-in-progress: false
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Recuperar estado anterior
+        uses: actions/cache/restore@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
+          restore-keys: estado-
+
+      - name: Ejecutar alertas
+        env:
+          MODO: ${{ inputs.modo }}
+          STATE_FILE: estado.json
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WALLET_NUCLEO: ${{ secrets.WALLET_NUCLEO }}
+          WALLET_TACTICO: ${{ secrets.WALLET_TACTICO }}
+          WALLET_ACUMULACION: ${{ secrets.WALLET_ACUMULACION }}
+        run: python alerta_pools.py
+
+      - name: Guardar estado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: estado.json
+          key: estado-${{ github.run_id }}
